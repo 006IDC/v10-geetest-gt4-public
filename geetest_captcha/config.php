@@ -24,19 +24,14 @@ return [
         ],
     ],
     'captcha_key' => [
-        'title'   => 'Captcha Key',
-        'type'    => 'password',
-        'value'   => '',
-        'tip'     => '极验第四代后台获取的 32 位服务端密钥，严禁放到前端（可使用 GEETEST_CAPTCHA_KEY 环境变量覆盖）',
-        'size'    => 360,
-        'rule'    => [
-            'require'  => true,
-            'alphaNum' => true,
-        ],
-        'message' => [
-            'require'  => 'Captcha Key 不能为空',
-            'alphaNum' => 'Captcha Key 只能包含字母和数字',
-        ],
+        'title'      => 'Captcha Key',
+        'type'       => 'password',
+        'value'      => '',
+        'tip'        => '首次配置请填写极验第四代后台提供的 32 位字母或数字密钥（可由 GEETEST_CAPTCHA_KEY 环境变量覆盖）。已保存的密钥不回显，留空保留，填写新值即更新。',
+        'size'       => 360,
+        'write_only' => true,
+        'rule'       => ['alphaNum' => true],
+        'message'    => ['alphaNum' => 'Captcha Key 只能包含字母和数字'],
     ],
     'token_ttl' => [
         'title'   => '验证结果有效期',
@@ -48,6 +43,13 @@ return [
             '300' => ['value' => '300', 'label' => '5 分钟'],
             '600' => ['value' => '600', 'label' => '10 分钟（默认）'],
         ],
+    ],
+    'trusted_proxies' => [
+        'title' => '可信反向代理',
+        'type'  => 'text',
+        'value' => '',
+        'tip'   => '默认不信任转发头。仅填写实际反向代理的 IP 或 CIDR，以逗号分隔；代理必须追加实际来源地址。勿填写所有地址范围。',
+        'size'  => 500,
     ],
     'verification_mode' => [
         'title'   => '前端应用样式',

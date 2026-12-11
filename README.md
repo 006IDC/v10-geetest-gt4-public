@@ -1,30 +1,28 @@
 # V10 极验 GT4 插件（开源版）
 
-适用于 ZJMF-CBAP V10 的极验第四代插件，为启用的安全业务场景提供人机验证。
+**发行版本：** [v1.3.3](https://github.com/006IDC/v10-geetest-gt4-public/releases/tag/v1.3.3)。[安装与升级](docs/INSTALLATION.md) · [兼容范围](docs/COMPATIBILITY.md) · [发行验证](docs/RELEASE-1.3.3.md)。
 
-[使用文档](docs/repository-guide.md) · [部署说明](DEPLOYMENT.md) · [版本下载](https://github.com/006IDC/v10-geetest-gt4-public/releases) · [更新记录](CHANGELOG.md)
+仅支持声明已验的指定10.7.5与PC场景；原生mobile、10.4.6及真实渠道未外推。同公开旧版走原生本地升级，不用卸载重装代替。
 
-**当前发行：** [v1.3.0](https://github.com/006IDC/v10-geetest-gt4-public/releases/tag/v1.3.0)
 
-## 主要功能
+为 ZJMF-CBAP V10 原生登录、注册等已启用场景提供极验第四代验证。
 
-- 极验 v4 Web SDK、服务端 HTTPS 二次校验及 HMAC-SHA256 `sign_token`。
-- 多种验证形态，以及 2、5、10 分钟结果有效期。
-- 公开版说明中的一次性 Token、环境绑定、限流、防重放与供应商异常失败关闭。
+本源码对应 **1.3.3**；已公开的版本与下载状态以 [Releases](https://github.com/006IDC/v10-geetest-gt4-public/releases) 为准。
 
-## 安装与升级
+## 使用
 
-运行环境：ZJMF-CBAP V10、PHP 7.3+；需 curl、json、hash 扩展与 V10 缓存。
+使用普通安装包 `geetest_captcha_v1.3.3_zjmf_v10_import.zip`，在 V10 原生验证码管理中安装、启用并配置同一应用的 Captcha ID 和 Captcha Key，再从原生安全设置选择需要保护的场景。GitHub 自动生成的源码 ZIP 不用于插件导入。
 
-1. 从 [Releases](https://github.com/006IDC/v10-geetest-gt4-public/releases) 下载 `geetest_captcha_v1.3.0_zjmf_v10_import.zip`，不要解压或重新压缩，直接在 V10 验证码插件管理页上传、安装并启用。
-2. 配置同一应用的 Captcha ID 与 Captcha Key；指定验证形态须先在极验控制台开通。升级要求见[部署说明](DEPLOYMENT.md)和[使用文档](docs/repository-guide.md)。
+本轮目标环境为指定 V10 10.7.5、PHP 7.4.34、MySQL 5.7.44。一次性状态仅支持单 Web 宿主的原生 File 缓存，所有 PHP worker 共用同一本机 runtime；多主机和其他缓存驱动未支持。反向代理须显式配置 `trusted_proxies`，默认忽略转发头。
 
-> 此页对应公开 v1.3.0。多节点需使用共享缓存，浏览器与服务器均需能访问极验官方服务；目标部署兼容性仍需核对。
+密钥只写不回显，留空保留；版本升级保留现有配置。停用或卸载前，先通过原生安全设置切换到已安装启用的 TpCaptcha，并确认验证码可用。
 
-## 版本与兼容性
+1.3.3 同步已验主线的并发消费、来源限流、可信代理、旧回调隔离、固定 SDK 和卸载保护。不会修改 Core、其他插件或生产配置。
 
-2026-10-22 维护了 GitHub Actions 依赖，仅更新工作流与说明，保留当前公开发行版本。完整变化见[更新记录](CHANGELOG.md)，系统要求与兼容性以对应版本文档为准。
+[安装部署](DEPLOYMENT.md) · [兼容范围](V10-COMPATIBILITY.md) · [详细说明](docs/repository-guide.md) · [更新记录](CHANGELOG.md)
 
-## 许可证与维护
+## 验证与维护
 
-由[零零陆云计算（006IDC）](https://github.com/006IDC)独立维护，采用 [MIT License](LICENSE)。这是独立开源集成，并非 GeeTest 或 ZJMF-CBAP 官方项目；第三方声明见 [NOTICE](NOTICE.md)，另见[安全策略](SECURITY.md)与[隐私说明](PRIVACY.md)。
+运行 `php scripts/check.php` 验证语法、合同、进程并发、JS重试和构包一致性。原生驱动与原生配置测试需要指定隔离环境，详见部署说明。本轮依据用户决定免于重复真人挑战，生产同代码已有挑战及登录记录；不会据此称旧公开1.3.0已实测通过。
+
+插件源码采用 [MIT](LICENSE)，厂商 SDK 保留其相应权利，见 [NOTICE](NOTICE.md)。由[零零陆云计算（006IDC）](https://github.com/006IDC)维护；这是独立集成，非厂商官方插件。另见[安全策略](SECURITY.md)与[隐私说明](PRIVACY.md)。

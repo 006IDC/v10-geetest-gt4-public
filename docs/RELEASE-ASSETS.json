@@ -1,0 +1,8 @@
+{
+  "version": "v1.3.3",
+  "installer": "geetest_captcha_v1.3.3_zjmf_v10_import.zip",
+  "sha256": "c75301c94d56776c1fe3aa754dd27a03511bbd4120d116a71c071e4f83d2e604",
+  "prerelease": false,
+  "runtime_members": 6,
+  "install_directory": "public/plugins/captcha/geetest_captcha"
+}

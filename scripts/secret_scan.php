@@ -16,6 +16,7 @@ function isAllowedHost(string $host): bool
         || substr($host, -12) === '.example.com'
         || $host === 'github.com'
         || $host === 'img.shields.io'
+        || $host === 'www.w3.org'
         || $host === 'geetest.com'
         || substr($host, -12) === '.geetest.com';
 }

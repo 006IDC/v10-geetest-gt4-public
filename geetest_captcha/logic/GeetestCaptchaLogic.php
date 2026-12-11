@@ -7,6 +7,9 @@ use think\facade\Cache;
 
 class GeetestCaptchaLogic
 {
+    public const SDK_FILE = 'assets/gt4.449261e1.js';
+    public const SDK_INTEGRITY = 'sha384-y8eoySWiKpS5tGPFaZr0uRUig3Qp3WwCIyfiEQnn5FC4ZprGhjVVifZ0JNZxedUy';
+
     private $config;
 
     private $validator;
@@ -19,6 +22,7 @@ class GeetestCaptchaLogic
         'client_timeout'    => 10000,
         'server_timeout'    => 5,
         'token_ttl'         => 600,
+        'trusted_proxies'   => '',
         'issue_rate_limit'  => 20,
         'verify_rate_limit' => 30,
     ];
@@ -26,7 +30,7 @@ class GeetestCaptchaLogic
     public function __construct(array $config = [], ?GeetestValidator $validator = null)
     {
         $this->config = $this->defaults;
-        foreach (['captcha_id', 'captcha_key', 'verification_mode', 'token_ttl'] as $name) {
+        foreach (['captcha_id', 'captcha_key', 'verification_mode', 'token_ttl', 'trusted_proxies'] as $name) {
             if (array_key_exists($name, $config)) {
                 $this->config[$name] = $config[$name];
             }
@@ -38,7 +42,9 @@ class GeetestCaptchaLogic
     {
         $scope = $isAdmin ? 'admin' : 'front';
         if (!$this->isConfigured()) {
-            return $this->renderUnavailable($isAdmin, '极验参数尚未配置，请联系管理员');
+            return $this->renderUnavailable($isAdmin, $isAdmin
+                ? '极验参数尚未配置，请检查验证码管理配置'
+                : '安全验证暂时不可用，请稍后重试；仍失败请联系支持');
         }
 
         if ($this->rateLimitExceeded('issue', $scope, $this->intConfig('issue_rate_limit', 5, 120))) {
@@ -90,66 +96,130 @@ class GeetestCaptchaLogic
         $baseCheck = !empty($param['base']);
         $cacheKey = $this->challengeKey($token);
 
-        if ($baseCheck) {
+        $lock = $this->stateLock($token);
+        if (!is_resource($lock)) {
+            return $this->failure('challenge_lock_unavailable');
+        }
+        try {
             $state = Cache::get($cacheKey);
-        } else {
-            $state = Cache::store()->pull($cacheKey);
-        }
-
-        if (!is_array($state)
-            || ($state['scope'] ?? '') !== $scope
-            || ($state['client_hash'] ?? '') !== $this->clientHash()
-        ) {
-            return $this->failure('challenge_mismatch');
-        }
-
-        $issuedAt = (int) ($state['issued_at'] ?? 0);
-        $ttl = $this->intConfig('token_ttl', 120, 600);
-        if ($issuedAt < 1 || time() - $issuedAt > $ttl || $issuedAt - time() > 30) {
-            if ($baseCheck) {
-                Cache::delete($cacheKey);
+            if (!$baseCheck && is_array($state) && Cache::delete($cacheKey) !== true) {
+                return $this->failure('challenge_consume_failed');
             }
-            return $this->failure('challenge_expired');
-        }
 
-        $validatedDigest = (string) ($state['validated_digest'] ?? '');
-        if ($validatedDigest !== '') {
-            if (!hash_equals($validatedDigest, $digest)) {
+            if (!is_array($state)
+                || ($state['scope'] ?? '') !== $scope
+                || ($state['client_hash'] ?? '') !== $this->clientHash()
+            ) {
+                return $this->failure('challenge_mismatch');
+            }
+
+            $issuedAt = (int) ($state['issued_at'] ?? 0);
+            $ttl = $this->intConfig('token_ttl', 120, 600);
+            if ($issuedAt < 1 || time() - $issuedAt > $ttl || $issuedAt - time() > 30) {
                 if ($baseCheck) {
                     Cache::delete($cacheKey);
                 }
-                return $this->failure('payload_changed');
+                return $this->failure('challenge_expired');
+            }
+
+            $validatedDigest = (string) ($state['validated_digest'] ?? '');
+            if ($validatedDigest !== '') {
+                if (!hash_equals($validatedDigest, $digest)) {
+                    if ($baseCheck) {
+                        Cache::delete($cacheKey);
+                    }
+                    return $this->failure('payload_changed');
+                }
+
+                if ($baseCheck) {
+                    if (!Cache::set($cacheKey, $state, max(1, $ttl - (time() - $issuedAt)))) {
+                        return $this->failure('challenge_write_failed');
+                    }
+                }
+                return ['status' => 200, 'msg' => '验证成功'];
+            }
+
+            $result = $this->validator->verify(
+                $payload,
+                $this->captchaId(),
+                $this->captchaKey(),
+                $this->intConfig('server_timeout', 2, 10)
+            );
+            if (empty($result['success'])) {
+                $this->safeLog('provider_verify_failed', [
+                    'code'      => (string) ($result['code'] ?? 'unknown'),
+                    'http_code' => (int) ($result['http_code'] ?? 0),
+                    'curl_code' => (int) ($result['curl_code'] ?? 0),
+                    'lot_hash'  => substr(hash('sha256', $payload['lot_number']), 0, 16),
+                ]);
+                return $this->failure('provider_failed');
             }
 
             if ($baseCheck) {
-                Cache::set($cacheKey, $state, max(1, $ttl - (time() - $issuedAt)));
+                $state['validated_digest'] = $digest;
+                $remainingTtl = max(1, $ttl - (time() - $issuedAt));
+                if (!Cache::set($cacheKey, $state, $remainingTtl)) {
+                    return $this->failure('challenge_write_failed');
+                }
             }
+
             return ['status' => 200, 'msg' => '验证成功'];
+        } catch (\Throwable $e) {
+            return $this->failure('challenge_cache_failed');
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
         }
+    }
 
-        $result = $this->validator->verify(
-            $payload,
-            $this->captchaId(),
-            $this->captchaKey(),
-            $this->intConfig('server_timeout', 2, 10)
-        );
-        if (empty($result['success'])) {
-            $this->safeLog('provider_verify_failed', [
-                'code'      => (string) ($result['code'] ?? 'unknown'),
-                'http_code' => (int) ($result['http_code'] ?? 0),
-                'curl_code' => (int) ($result['curl_code'] ?? 0),
-                'lot_hash'  => substr(hash('sha256', $payload['lot_number']), 0, 16),
-            ]);
-            return $this->failure('provider_failed');
+    private function stateLock($key, $waitMilliseconds = 0)
+    {
+        // File cache is local to one Web host. A local flock MUST NOT protect
+        // Redis/shared multi-host state. Unsupported stores fail closed.
+        try {
+            if (get_class(Cache::store()) !== 'think\\cache\\driver\\File') {
+                return false;
+            }
+            // Fixed stripes bound disk use. Never unlink a lock file: waiters
+            // must keep referring to the same inode, including after expiry.
+            // Keep locks outside runtime/cache so Cache::clear() cannot replace
+            // their inodes. All workers must share this local runtime directory.
+            if (!function_exists('app')) {
+                return false;
+            }
+            $runtime = app()->getRuntimePath();
+            if (!is_string($runtime) || $runtime === '') {
+                return false;
+            }
+            $directory = rtrim($runtime, '/\\') . DIRECTORY_SEPARATOR . 'geetest_captcha_locks';
+            if (is_link($directory)
+                || (!is_dir($directory) && !@mkdir($directory, 0700) && !is_dir($directory))
+            ) {
+                return false;
+            }
+            $path = $directory . '/' . substr(hash('sha256', $key), 0, 3) . '.lock';
+            if (is_link($path)) {
+                return false;
+            }
+            $lock = @fopen($path, 'c');
+            if (!is_resource($lock)) {
+                return false;
+            }
+            $deadline = microtime(true) + max(0, (int) $waitMilliseconds) / 1000;
+            do {
+                if (flock($lock, LOCK_EX | LOCK_NB)) {
+                    return $lock;
+                }
+                if (microtime(true) >= $deadline) {
+                    break;
+                }
+                usleep(1000);
+            } while (true);
+            fclose($lock);
+            return false;
+        } catch (\Throwable $e) {
+            return false;
         }
-
-        if ($baseCheck) {
-            $state['validated_digest'] = $digest;
-            $remainingTtl = max(1, $ttl - (time() - $issuedAt));
-            Cache::set($cacheKey, $state, $remainingTtl);
-        }
-
-        return ['status' => 200, 'msg' => '验证成功'];
     }
 
     private function renderCaptcha($isAdmin, $token)
@@ -172,7 +242,9 @@ class GeetestCaptchaLogic
                 $this->captchaKey()
             );
             if ($riskType === '') {
-                return $this->renderUnavailable($isAdmin, '验证形式签名失败，请联系管理员');
+                return $this->renderUnavailable($isAdmin, $isAdmin
+                    ? '验证形式签名失败，请检查验证码服务配置'
+                    : '无法开始安全验证，请刷新页面后重试；仍失败请联系支持');
             }
         }
 
@@ -233,14 +305,16 @@ class GeetestCaptchaLogic
   var captchaId = __CAPTCHA_ID_JSON__;
   var language = __LANGUAGE_JSON__;
   var riskType = __RISK_TYPE_JSON__;
+  var sdkPath = __SDK_PATH_JSON__;
+  var sdkIntegrity = __SDK_INTEGRITY_JSON__;
   var timeout = __TIMEOUT__;
   var isAdmin = __IS_ADMIN__;
   var instance = null;
+  var attempt = 0;
   var finished = false;
   var attemptFailed = false;
   var destroying = false;
   var initializationTimer = null;
-  var windowErrorAttached = false;
 
   function setStatus(message, state) {
     if (!status) return;
@@ -248,8 +322,8 @@ class GeetestCaptchaLogic
     status.setAttribute('data-state', state || 'loading');
   }
 
-  function notifyFailure(message) {
-    if (finished || attemptFailed) return;
+  function notifyFailure(message, expected) {
+    if (expected !== attempt || finished || attemptFailed) return;
     attemptFailed = true;
     clearInitializationWatchdog();
     destroyInstance();
@@ -272,25 +346,13 @@ class GeetestCaptchaLogic
       window.clearTimeout(initializationTimer);
       initializationTimer = null;
     }
-    if (windowErrorAttached) {
-      window.removeEventListener('error', handleGeeTestWindowError, true);
-      windowErrorAttached = false;
-    }
   }
 
-  function handleGeeTestWindowError(event) {
-    var source = String(event && event.filename ? event.filename : '');
-    if (/^https:\/\/[^/]*(?:geetest|geevisit|gsensebot)\.com\//i.test(source)) {
-      notifyFailure('极验参数无效或验证服务不可用，请重试');
-    }
-  }
-
-  function armInitializationWatchdog() {
-    clearInitializationWatchdog();
-    window.addEventListener('error', handleGeeTestWindowError, true);
-    windowErrorAttached = true;
+  function armInitializationWatchdog(expected) {
+    // A window-level SDK error cannot be attributed to this attempt.
+    // Loader errors and instance callbacks report directly. Time out otherwise.
     initializationTimer = window.setTimeout(function () {
-      notifyFailure('人机验证初始化超时，请重试');
+      notifyFailure('人机验证初始化超时，请重试', expected);
     }, timeout);
   }
 
@@ -307,41 +369,54 @@ class GeetestCaptchaLogic
   }
 
   function loadSdk() {
-    if (typeof window.initGeetest4 === 'function') return Promise.resolve();
-    if (window.__v10Geetest4LoaderPromise) return window.__v10Geetest4LoaderPromise;
-    window.__v10Geetest4LoaderPromise = new Promise(function (resolve, reject) {
+    var promiseKey = '__v10Geetest4Loader:' + sdkIntegrity;
+    if (window[promiseKey]) return window[promiseKey];
+    window[promiseKey] = new Promise(function (resolve, reject) {
       var script = document.createElement('script');
+      if (!('integrity' in script)) {
+        reject(new Error('sdk_integrity_unsupported'));
+        return;
+      }
+      var previousInitializer = window.initGeetest4;
       var settled = false;
       var timer = window.setTimeout(function () {
         if (settled) return;
         settled = true;
+        script.remove();
         reject(new Error('sdk_timeout'));
       }, timeout);
-      script.src = 'https://static.geetest.com/v4/gt4.js';
+      script.integrity = sdkIntegrity;
+      script.crossOrigin = 'anonymous';
+      script.src = sdkPath;
       script.async = true;
       script.setAttribute('data-v10-geetest4-sdk', '1');
       script.onload = function () {
         if (settled) return;
         settled = true;
         window.clearTimeout(timer);
-        if (typeof window.initGeetest4 === 'function') resolve();
+        if (typeof window.initGeetest4 === 'function'
+            && window.initGeetest4 !== previousInitializer) resolve(window.initGeetest4);
         else reject(new Error('sdk_invalid'));
       };
       script.onerror = function () {
         if (settled) return;
         settled = true;
         window.clearTimeout(timer);
+        script.remove();
         reject(new Error('sdk_load_failed'));
       };
       document.head.appendChild(script);
     }).catch(function (error) {
-      window.__v10Geetest4LoaderPromise = null;
+      window[promiseKey] = null;
       throw error;
     });
-    return window.__v10Geetest4LoaderPromise;
+    return window[promiseKey];
   }
 
   function startCaptcha() {
+    // One generation per attempt: a late callback from an older SDK load may
+    // only destroy its own captcha and must never touch the current attempt.
+    var current = ++attempt;
     clearInitializationWatchdog();
     finished = false;
     attemptFailed = false;
@@ -350,9 +425,9 @@ class GeetestCaptchaLogic
     if (mount) mount.innerHTML = '';
     if (retry) { retry.hidden = true; retry.disabled = true; }
     setStatus('正在加载人机验证…', 'loading');
-    armInitializationWatchdog();
-    loadSdk().then(function () {
-      if (finished || attemptFailed) return;
+    armInitializationWatchdog(current);
+    loadSdk().then(function (initialize) {
+      if (current !== attempt || finished || attemptFailed) return;
       var options = {
         captchaId: captchaId,
         product: isAdmin ? 'float' : 'bind',
@@ -361,16 +436,19 @@ class GeetestCaptchaLogic
         timeout: timeout
       };
       if (riskType) options.riskType = riskType;
-      window.initGeetest4(options, function (captcha) {
-        if (finished || attemptFailed) {
-          if (captcha && typeof captcha.destroy === 'function') captcha.destroy();
+      initialize(options, function (captcha) {
+        if (current !== attempt || finished || attemptFailed) {
+          // A stale generation owns only its own instance.
+          if (captcha && typeof captcha.destroy === 'function') {
+            try { captcha.destroy(); } catch (ignore) {}
+          }
           return;
         }
         if (!captcha
             || typeof captcha.onReady !== 'function'
             || typeof captcha.onSuccess !== 'function'
             || typeof captcha.onError !== 'function') {
-          notifyFailure('人机验证初始化失败，请重试');
+          notifyFailure('人机验证初始化失败，请重试', current);
           return;
         }
         instance = captcha;
@@ -378,19 +456,19 @@ class GeetestCaptchaLogic
           captcha.appendTo(mount);
         }
         captcha.onReady(function () {
-          if (finished || attemptFailed) return;
+          if (current !== attempt || finished || attemptFailed) return;
           clearInitializationWatchdog();
           setStatus(isAdmin ? '请点击上方验证按钮' : '请完成人机验证', 'ready');
           if (!isAdmin) {
             if (typeof captcha.showCaptcha === 'function') captcha.showCaptcha();
-            else notifyFailure('当前极验第四代 SDK 不支持绑定式验证');
+            else notifyFailure(__SDK_FAILURE_JSON__, current);
           }
         });
         captcha.onSuccess(function () {
-          if (finished || attemptFailed) return;
+          if (current !== attempt || finished || attemptFailed) return;
           var result = captcha.getValidate();
           if (!result || !result.lot_number || !result.captcha_output || !result.pass_token || !result.gen_time) {
-            notifyFailure('验证结果不完整，请重试');
+            notifyFailure('验证结果不完整，请重试', current);
             return;
           }
           var payload = JSON.stringify({
@@ -406,26 +484,32 @@ class GeetestCaptchaLogic
           if (retry) retry.hidden = true;
           if (typeof window.captchaCheckSuccsss === 'function') {
             window.captchaCheckSuccsss(true, payload, token, false);
-            window.setTimeout(destroyInstance, 0);
+            window.setTimeout(function () {
+              if (current === attempt && instance === captcha) destroyInstance();
+            }, 0);
           } else {
             finished = false;
-            notifyFailure('系统验证回调不存在');
+            notifyFailure(__CALLBACK_FAILURE_JSON__, current);
           }
         });
         captcha.onError(function () {
-          notifyFailure('极验参数无效或验证服务不可用，请重试');
+          notifyFailure(__SERVICE_FAILURE_JSON__, current);
         });
         if (typeof captcha.onClose === 'function') {
           captcha.onClose(function () {
-            if (!destroying && !attemptFailed) cancelCaptcha();
+            if (current === attempt && !destroying && !attemptFailed) cancelCaptcha();
           });
         }
         if (typeof captcha.onFail === 'function') {
-          captcha.onFail(function () { setStatus('未通过验证，请再试一次', 'error'); });
+          captcha.onFail(function () {
+            if (current === attempt && !finished && !attemptFailed) {
+              setStatus('未通过验证，请再试一次', 'error');
+            }
+          });
         }
       });
     }).catch(function () {
-      notifyFailure('人机验证服务加载失败，请检查网络后重试');
+      notifyFailure('人机验证服务加载失败，请检查网络后重试', current);
     });
   }
 
@@ -454,8 +538,19 @@ HTML;
             '__CAPTCHA_ID_JSON__' => $this->jsonForScript($this->captchaId()),
             '__LANGUAGE_JSON__'   => $this->jsonForScript($language),
             '__RISK_TYPE_JSON__'  => $this->jsonForScript($riskType),
+            '__SDK_PATH_JSON__'   => $this->jsonForScript('/plugins/captcha/geetest_captcha/' . self::SDK_FILE),
+            '__SDK_INTEGRITY_JSON__' => $this->jsonForScript(self::SDK_INTEGRITY),
             '__TIMEOUT__'         => (string) $timeout,
             '__IS_ADMIN__'        => $isAdmin ? 'true' : 'false',
+            '__SERVICE_FAILURE_JSON__' => $this->jsonForScript($isAdmin
+                ? '极验参数无效或验证服务不可用，请检查配置后重试'
+                : '安全验证暂时不可用，请刷新页面后重试；仍失败请联系支持'),
+            '__SDK_FAILURE_JSON__' => $this->jsonForScript($isAdmin
+                ? '当前极验第四代 SDK 不支持绑定式验证'
+                : '当前验证方式暂不可用，请稍后重试或联系支持'),
+            '__CALLBACK_FAILURE_JSON__' => $this->jsonForScript($isAdmin
+                ? '系统验证回调不存在，请检查当前页面的验证码接入'
+                : '安全验证未能完成，请刷新页面后重新验证'),
         ]);
     }
 
@@ -529,10 +624,27 @@ HTML;
         $bucket = (int) floor(time() / 60);
         $key = 'v10_geetest_rate_' . preg_replace('/[^a-z_]/', '', (string) $action)
             . '_' . preg_replace('/[^a-z_]/', '', (string) $scope)
-            . '_' . $this->clientHash() . '_' . $bucket;
-        $count = (int) Cache::get($key, 0) + 1;
-        Cache::set($key, $count, 120);
-        return $count > (int) $limit;
+            . '_' . substr(hash('sha256', $this->clientIp()), 0, 32) . '_' . $bucket;
+        // UA is client-controlled: rate budgets belong to the trusted source IP.
+        // Challenge environment binding continues to use clientHash() separately.
+        // Release this lock before verify() obtains its challenge lock. The
+        // bounded wait admits normal concurrent requests without lost updates.
+        $lock = $this->stateLock('rate_' . $key, 1000);
+        if (!is_resource($lock)) {
+            return true;
+        }
+        try {
+            $count = (int) Cache::get($key, 0) + 1;
+            if (!Cache::set($key, $count, 120)) {
+                return true;
+            }
+            return $count > (int) $limit;
+        } catch (\Throwable $e) {
+            return true;
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
     }
 
     private function clientHash()
@@ -548,42 +660,63 @@ HTML;
             $peer = '';
         }
 
-        if ($peer !== '' && $this->isPrivateOrReservedIp($peer)) {
-            $forwarded = isset($_SERVER['HTTP_X_FORWARDED_FOR'])
-                ? explode(',', (string) $_SERVER['HTTP_X_FORWARDED_FOR'])
-                : [];
-            // A trusted reverse proxy normally appends its observed client address.
-            // Walk from the right so a caller-controlled leftmost value cannot bypass
-            // the supplementary rate limit or change the challenge binding.
-            foreach (array_reverse($forwarded) as $candidate) {
-                $candidate = trim($candidate);
-                if (filter_var($candidate, FILTER_VALIDATE_IP)
-                    && !$this->isPrivateOrReservedIp($candidate)
-                ) {
-                    return $candidate;
-                }
-            }
+        if ($peer === '') {
+            return '0.0.0.0';
         }
-
-        if ($peer !== '') {
+        if (!$this->isTrustedProxy($peer)) {
             return $peer;
         }
-        if (function_exists('get_client_ip')) {
-            $fallback = (string) get_client_ip();
-            if (filter_var($fallback, FILTER_VALIDATE_IP)) {
-                return $fallback;
+
+        $forwarded = isset($_SERVER['HTTP_X_FORWARDED_FOR'])
+            ? explode(',', (string) $_SERVER['HTTP_X_FORWARDED_FOR'])
+            : [];
+        $client = $peer;
+        // Only explicitly trusted hops may speak for the previous hop. Stop at
+        // the nearest untrusted address, including private client addresses.
+        foreach (array_reverse($forwarded) as $candidate) {
+            if (!$this->isTrustedProxy($client)) {
+                break;
             }
+            $candidate = trim($candidate);
+            if (!filter_var($candidate, FILTER_VALIDATE_IP)) {
+                return $peer;
+            }
+            $client = $candidate;
         }
-        return '0.0.0.0';
+        return $client;
     }
 
-    private function isPrivateOrReservedIp($ip)
+    private function isTrustedProxy($ip)
     {
-        return filter_var(
-            $ip,
-            FILTER_VALIDATE_IP,
-            FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE
-        ) === false;
+        $address = @inet_pton($ip);
+        if ($address === false) {
+            return false;
+        }
+        $ranges = preg_split('/[\s,]+/', (string) $this->config['trusted_proxies'], -1, PREG_SPLIT_NO_EMPTY);
+        foreach ($ranges as $range) {
+            $parts = explode('/', $range);
+            if (count($parts) > 2) {
+                continue;
+            }
+            $network = @inet_pton($parts[0]);
+            if ($network === false || strlen($network) !== strlen($address)) {
+                continue;
+            }
+            $bits = strlen($network) * 8;
+            if (isset($parts[1]) && (!ctype_digit($parts[1]) || (int) $parts[1] > $bits)) {
+                continue;
+            }
+            $prefix = isset($parts[1]) ? (int) $parts[1] : $bits;
+            $bytes = (int) floor($prefix / 8);
+            $remaining = $prefix % 8;
+            if (substr($address, 0, $bytes) === substr($network, 0, $bytes)
+                && ($remaining === 0
+                    || ((ord($address[$bytes]) ^ ord($network[$bytes])) & (255 << (8 - $remaining))) === 0)
+            ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private function requestScope()
