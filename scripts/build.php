@@ -3,12 +3,17 @@
 
 declare(strict_types=1);
 
+use captcha\geetest_captcha\logic\GeetestCaptchaLogic;
+
+require_once __DIR__ . '/../geetest_captcha/logic/GeetestCaptchaLogic.php';
+
 const PLUGIN_SLUG = 'geetest_captcha';
 const PLUGIN_NAME = 'GeetestCaptcha';
-const VERSION = '1.3.0';
+const VERSION = '1.3.3';
 const RUNTIME_FILES = [
     'GeetestCaptcha.php',
     'README.md',
+    GeetestCaptchaLogic::SDK_FILE,
     'config.php',
     'logic/GeetestCaptchaLogic.php',
     'service/GeetestValidator.php',
@@ -109,7 +114,14 @@ try {
         if (!is_string($bytes)) {
             buildFail('无法读取运行文件：' . $relative);
         }
-        $bytes = str_replace(["\r\n", "\r"], "\n", $bytes);
+        if ($relative === GeetestCaptchaLogic::SDK_FILE) {
+            $digest = 'sha384-' . base64_encode(hash('sha384', $bytes, true));
+            if (!hash_equals(GeetestCaptchaLogic::SDK_INTEGRITY, $digest)) {
+                buildFail('极验固定初始化脚本与 SRI 摘要不符');
+            }
+        } else {
+            $bytes = str_replace(["\r\n", "\r"], "\n", $bytes);
+        }
         if (file_put_contents($target, $bytes, LOCK_EX) === false) {
             buildFail('无法写入构建文件：' . $relative);
         }
@@ -120,7 +132,7 @@ try {
     if ($zip->open($output, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
         buildFail('无法创建安装包');
     }
-    $directories = [PLUGIN_SLUG . '/', PLUGIN_SLUG . '/logic/', PLUGIN_SLUG . '/service/'];
+    $directories = [PLUGIN_SLUG . '/', PLUGIN_SLUG . '/assets/', PLUGIN_SLUG . '/logic/', PLUGIN_SLUG . '/service/'];
     foreach ($directories as $directory) {
         $directoryName = rtrim($directory, '/');
         $zip->addEmptyDir($directoryName);

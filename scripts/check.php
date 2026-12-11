@@ -3,6 +3,10 @@
 
 declare(strict_types=1);
 
+use captcha\geetest_captcha\logic\GeetestCaptchaLogic;
+
+require_once __DIR__ . '/../geetest_captcha/logic/GeetestCaptchaLogic.php';
+
 function checkFail(string $message): void
 {
     fwrite(STDERR, "FAIL: {$message}\n");
@@ -56,10 +60,14 @@ foreach ($phpFiles as $file) {
 
 runCommand([PHP_BINARY, 'tests/security_contract.php'], $root);
 runCommand([PHP_BINARY, 'tests/render_contract.php'], $root);
+runCommand([PHP_BINARY, 'tests/uninstall_contract.php'], $root);
+runCommand([PHP_BINARY, 'tests/concurrency_contract.php'], $root);
+runCommand(['node', '--test', 'tests/retry-generation.test.cjs'], $root);
+runCommand(['node', 'tests/sdk-loader-contract.cjs'], $root);
 runCommand([PHP_BINARY, 'scripts/secret_scan.php'], $root);
 runCommand([PHP_BINARY, 'scripts/build.php'], $root);
 
-$package = $root . '/dist/geetest_captcha_v1.3.0_zjmf_v10_import.zip';
+$package = $root . '/dist/geetest_captcha_v1.3.3_zjmf_v10_import.zip';
 if (!class_exists(ZipArchive::class)) {
     checkFail('缺少 PHP zip 扩展');
 }
@@ -102,9 +110,9 @@ for ($index = 0; $index < $zip->numFiles; $index++) {
     }
     $sourcePath = $root . '/' . $name;
     $sourceBytes = is_file($sourcePath) ? file_get_contents($sourcePath) : false;
-    if (!is_string($sourceBytes)
-        || str_replace(["\r\n", "\r"], "\n", $sourceBytes) !== $bytes
-    ) {
+    $expectedBytes = $name === 'geetest_captcha/' . GeetestCaptchaLogic::SDK_FILE || !is_string($sourceBytes)
+        ? $sourceBytes : str_replace(["\r\n", "\r"], "\n", $sourceBytes);
+    if (!is_string($expectedBytes) || $expectedBytes !== $bytes) {
         $zip->close();
         checkFail('安装包文件与公开运行源码不一致：' . $name);
     }
@@ -132,6 +140,8 @@ $expected = [
     'geetest_captcha/',
     'geetest_captcha/GeetestCaptcha.php',
     'geetest_captcha/README.md',
+    'geetest_captcha/assets/',
+    'geetest_captcha/' . GeetestCaptchaLogic::SDK_FILE,
     'geetest_captcha/config.php',
     'geetest_captcha/logic/',
     'geetest_captcha/logic/GeetestCaptchaLogic.php',
@@ -150,7 +160,7 @@ $secondHash = hash_file('sha256', $package);
 if (!is_string($firstHash) || !hash_equals($firstHash, (string) $secondHash)) {
     checkFail('普通安装包不可复现');
 }
-$checksumFile = $root . '/dist/geetest_captcha_v1.3.0_SHA256SUMS.txt';
+$checksumFile = $root . '/dist/geetest_captcha_v1.3.3_SHA256SUMS.txt';
 $checksum = is_file($checksumFile) ? trim((string) file_get_contents($checksumFile)) : '';
 if ($checksum !== $secondHash . '  ' . basename($package)) {
     checkFail('版本化 SHA256SUMS 文件与普通安装包不一致');

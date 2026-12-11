@@ -1,9 +1,17 @@
 <?php
 
+namespace think\cache\driver {
+    class File {}
+}
+
 namespace think\facade {
     class Cache
     {
         private static $items = [];
+        public static $failDelete = false;
+        public static $failSet = false;
+        public static $failChallengeSet = false;
+        public static $unsupportedStore = false;
 
         public static function all()
         {
@@ -12,6 +20,9 @@ namespace think\facade {
 
         public static function set($key, $value, $ttl = null)
         {
+            if (self::$failSet || (self::$failChallengeSet && strpos($key, 'v10_geetest_challenge_') === 0)) {
+                return false;
+            }
             self::$items[$key] = $value;
             return true;
         }
@@ -23,25 +34,37 @@ namespace think\facade {
 
         public static function delete($key)
         {
+            if (self::$failDelete) {
+                return false;
+            }
             unset(self::$items[$key]);
             return true;
         }
 
         public static function store()
         {
-            return new class {
-                public function pull($key)
-                {
-                    $value = Cache::get($key);
-                    Cache::delete($key);
-                    return $value;
-                }
-            };
+            return self::$unsupportedStore ? new \stdClass() : new \think\cache\driver\File();
         }
     }
 }
 
 namespace {
+    function app()
+    {
+        static $runtime;
+        if ($runtime === null) {
+            $runtime = getenv('GT4_TEST_RUNTIME');
+            if (!$runtime) {
+                $runtime = sys_get_temp_dir() . '/gt4-render-' . bin2hex(random_bytes(8));
+                if (!mkdir($runtime, 0700, true)) throw new \RuntimeException('Cannot create test runtime');
+            }
+        }
+        return new class($runtime) {
+            private $runtime;
+            public function __construct($runtime) { $this->runtime = $runtime; }
+            public function getRuntimePath() { return $this->runtime . '/'; }
+        };
+    }
     require_once __DIR__ . '/../geetest_captcha/service/GeetestValidator.php';
     require_once __DIR__ . '/../geetest_captcha/logic/GeetestCaptchaLogic.php';
 
@@ -114,22 +137,33 @@ namespace {
     renderAssert(strpos($frontHtml, $exampleKey) === false, 'Captcha Key 不得进入浏览器');
     renderAssert(strpos($frontHtml, "product: isAdmin ? 'float' : 'bind'") !== false, '前台和后台必须使用正确的 GT4 展示产品');
     renderAssert(strpos($frontHtml, 'var riskType = "";') !== false, '智能模式不得发送 riskType');
-    renderAssert(strpos($frontHtml, 'static.geetest.com/v4/gt4.js') !== false, '页面必须加载 GT4 SDK');
+    renderAssert(strpos($frontHtml, 'gt4.449261e1.js') !== false, '页面必须加载 GT4 SDK');
     renderAssert(strpos($frontHtml, 'initGeetest4') !== false, '页面必须调用 GT4 API');
     renderAssert(strpos($frontHtml, 'gt.0.5.0.js') === false, '页面不得加载 GT3 SDK');
     renderAssert(strpos($frontHtml, '.v10-geetest-front { display: none; }') !== false, '前台加载宿主必须不可见，避免重复空白弹窗');
     renderAssert(strpos($frontHtml, '.v10-geetest-front.v10-geetest-fallback') !== false, '初始化失败必须保留可重试错误层');
 
+    $ipMethod = new \ReflectionMethod(GeetestCaptchaLogic::class, 'clientIp');
+    if (PHP_VERSION_ID < 80100) {
+        $ipMethod->setAccessible(true);
+    }
     $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
     $_SERVER['HTTP_X_FORWARDED_FOR'] = '198.51.100.10, 203.0.113.20';
-    $proxyHtml = $logic->describe(false);
-    $proxyToken = extractToken($proxyHtml);
-    $proxyKey = 'v10_geetest_challenge_' . hash('sha256', $proxyToken);
-    $proxyState = Cache::all()[$proxyKey] ?? [];
-    renderAssert(
-        ($proxyState['client_hash'] ?? '') === substr(hash('sha256', '203.0.113.20|V10 validation'), 0, 32),
-        '私网代理链必须使用最右侧有效公网地址，不能信任客户端伪造的左侧地址'
-    );
+    renderAssert($ipMethod->invoke($logic) === '127.0.0.1', '未配置私网来源不得信任伪造转发头');
+    $proxyLogic = new GeetestCaptchaLogic($baseConfig + ['trusted_proxies' => '127.0.0.1, 203.0.113.10/24, 2001:db8::/32']);
+    renderAssert($ipMethod->invoke($proxyLogic) === '198.51.100.10', '已配置的多级可信代理必须解析到首个非可信来源');
+    $_SERVER['HTTP_X_FORWARDED_FOR'] = '198.51.100.10, fd00::4';
+    renderAssert($ipMethod->invoke($proxyLogic) === 'fd00::4', '不得跳过最近非可信私网节点而信任伪造左侧地址');
+    $_SERVER['REMOTE_ADDR'] = '203.0.113.20';
+    $_SERVER['HTTP_X_FORWARDED_FOR'] = '198.51.100.10';
+    renderAssert($ipMethod->invoke($proxyLogic) === '198.51.100.10', '显式配置的公网代理必须生效');
+    $_SERVER['REMOTE_ADDR'] = '2001:db8::1';
+    $_SERVER['HTTP_X_FORWARDED_FOR'] = '2001:4860::1';
+    renderAssert($ipMethod->invoke($proxyLogic) === '2001:4860::1', 'IPv6可信CIDR必须生效');
+    $_SERVER['HTTP_X_FORWARDED_FOR'] = 'bad, 2001:db8::2';
+    renderAssert($ipMethod->invoke($proxyLogic) === '2001:db8::1', '畸形代理链必须回退直连来源');
+    $_SERVER['REMOTE_ADDR'] = '';
+    renderAssert($ipMethod->invoke($proxyLogic) === '0.0.0.0', '无直连来源不得使用转发头');
     unset($_SERVER['HTTP_X_FORWARDED_FOR']);
     $_SERVER['REMOTE_ADDR'] = '203.0.113.10';
 
@@ -188,5 +222,72 @@ namespace {
     ]);
     renderAssert(($failed['status'] ?? 0) === 400, '极验拒绝时必须失败关闭');
 
+    $deleteToken = extractToken($logic->describe(false));
+    Cache::$failDelete = true;
+    $notConsumed = $logic->verify(['token' => $deleteToken, 'captcha' => $payload]);
+    renderAssert(($notConsumed['code'] ?? '') === 'challenge_consume_failed', '缓存删除失败必须拒绝消费成功');
+    Cache::$failDelete = false;
+    renderAssert($logic->verify(['token' => $deleteToken, 'captcha' => $payload])['status'] === 200, '删除能力恢复后合法验证可重试');
+
+    $writeToken = extractToken($logic->describe(false));
+    Cache::$failChallengeSet = true;
+    $notSaved = $logic->verify(['token' => $writeToken, 'captcha' => $payload, 'base' => true]);
+    renderAssert(($notSaved['code'] ?? '') === 'challenge_write_failed', '预检缓存写失败不得报告成功');
+    Cache::$failChallengeSet = false;
+
+    $storeToken = extractToken($logic->describe(false));
+    Cache::$unsupportedStore = true;
+    $unsupported = $logic->verify(['token' => $storeToken, 'captcha' => $payload]);
+    renderAssert(($unsupported['code'] ?? '') === 'rate_limited', '未经支持的共享缓存驱动必须失败关闭');
+    Cache::$unsupportedStore = false;
+    renderAssert($logic->verify(['token' => $storeToken, 'captcha' => $payload])['status'] === 200, '受支持存储恢复后合法验证可用');
+
+    $rateFailureToken = extractToken($logic->describe(false));
+    Cache::$failSet = true;
+    renderAssert($logic->verify(['token' => $rateFailureToken, 'captcha' => $payload])['status'] === 400, '限流写失败必须拒绝校验');
+    renderAssert(extractToken($logic->describe(false)) === '', '限流写失败不得签发Token');
+    Cache::$failSet = false;
+
+    // Render actual failure branches with synthetic values, without vendor calls.
+    $_SERVER['REMOTE_ADDR'] = '203.0.113.20';
+    $unconfigured = new GeetestCaptchaLogic([], new StubGeetestValidator());
+    $unavailableFront = $unconfigured->describe(false);
+    $unavailableAdmin = $unconfigured->describe(true);
+    renderAssert(strpos($unavailableFront, '请联系支持') !== false, '不可用时前台必须提供求助方式');
+    renderAssert(strpos($unavailableFront, '参数尚未配置') === false, '配置诊断不得作为前台提示');
+    renderAssert(strpos($unavailableAdmin, '请检查验证码管理配置') !== false, '后台保留准确配置诊断');
+    renderAssert(extractToken($unavailableFront) === '', '不可用时不得签发挑战令牌');
+    renderAssert($unconfigured->verify(['token' => str_repeat('a', 64), 'captcha' => $payload])['status'] === 400, '友好提示不能把不可用改为验证成功');
+
+    $renderMethod = new \ReflectionMethod(GeetestCaptchaLogic::class, 'renderCaptcha');
+    if (PHP_VERSION_ID < 80100) {
+        $renderMethod->setAccessible(true);
+    }
+    $signingFront = $renderMethod->invoke($slideLogic, false, 'short');
+    $signingAdmin = $renderMethod->invoke($slideLogic, true, 'short');
+    renderAssert(strpos($signingFront, '刷新页面后重试') !== false && strpos($signingFront, '签名失败') === false, '前台签名失败提供恢复方式');
+    renderAssert(strpos($signingAdmin, '验证形式签名失败') !== false, '后台保留签名诊断');
+    renderAssert(extractToken($signingFront) === '', '签名失败不得输出可继续的挑战');
+
+    $audienceFront = $logic->describe(false);
+    $audienceAdmin = $logic->describe(true);
+    foreach (['极验参数无效', '不支持绑定式验证', '系统验证回调不存在'] as $diagnostic) {
+        renderAssert(strpos($audienceFront, $diagnostic) === false, '普通用户渲染结果不得带内部诊断：' . $diagnostic);
+        renderAssert(strpos($audienceAdmin, $diagnostic) !== false, '管理端保留对应诊断：' . $diagnostic);
+    }
+    renderAssert(strpos($audienceFront, '__SERVICE_FAILURE_JSON__') === false && strpos($audienceFront, '__CALLBACK_FAILURE_JSON__') === false, '消息必须通过原JSON编码完成替换');
+    renderAssert(strpos($audienceFront, 'retry.onclick = startCaptcha') !== false, '失败后保留原重试入口');
+
+    // Native front/admin tokens must remain separate, with a valid admin control.
+    define('DIR_ADMIN', 'synthetic_admin');
+    $_SERVER['REMOTE_ADDR'] = '198.51.100.10';
+    $_SERVER['REQUEST_URI'] = '/synthetic_admin/v1/captcha';
+    $adminLogic = new GeetestCaptchaLogic($baseConfig, new StubGeetestValidator());
+    $adminToken = extractToken($adminLogic->describe(true));
+    $_SERVER['REQUEST_URI'] = '/console/v1/login';
+    renderAssert($adminLogic->verify(['token'=>$adminToken,'captcha'=>$payload])['status'] === 400, '后台Token不可用于前台');
+    $_SERVER['REQUEST_URI'] = '/synthetic_admin/v1/captcha';
+    $adminToken = extractToken($adminLogic->describe(true));
+    renderAssert($adminLogic->verify(['token'=>$adminToken,'captcha'=>$payload])['status'] === 200, '同环境后台合法Token应通过');
     fwrite(STDOUT, "PASS: geetest_captcha render contract\n");
 }

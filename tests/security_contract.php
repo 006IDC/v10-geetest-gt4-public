@@ -69,7 +69,7 @@ $service = file_get_contents(__DIR__ . '/../geetest_captcha/service/GeetestValid
 $config = file_get_contents(__DIR__ . '/../geetest_captcha/config.php');
 
 gcAssert(strpos($entry, "'name'        => 'GeetestCaptcha'") !== false, '稳定插件标识不可变更');
-gcAssert(strpos($entry, "'version'     => '1.3.0'") !== false, '发布版本必须为 1.3.0');
+gcAssert(strpos($entry, "'version'     => '1.3.3'") !== false, '发布版本必须为 1.3.3');
 gcAssert(strpos($entry, 'public function upgrade()') !== false, '必须提供幂等 upgrade()');
 gcAssert(strpos($entry, "if (\$normalizedConfig === (string) (\$row['config'] ?? ''))") !== false, '配置未变化时不得重复写库');
 gcAssert(strpos($entry, "\$config['verification_mode'] = 'smart'") !== false, '升级必须初始化 GT4 智能模式');
@@ -78,10 +78,16 @@ gcAssert(strpos($entry, 'GeetestCaptchaDescribeAdmin') !== false, '必须实现�
 gcAssert(strpos($entry, 'GeetestCaptchaVerify') !== false, '必须实现最终校验契约');
 gcAssert(strpos($logic, 'captchaCheckSuccsss(true, payload, token, false)') !== false, '必须保持 V10 真实回调拼写和参数');
 gcAssert(strpos($logic, 'captchaCheckSuccsss(false)') === false, '初始化失败不得误触发业务验证回调');
-gcAssert(strpos($logic, 'Cache::store()->pull($cacheKey)') !== false, '最终校验必须消费本地 Token');
+gcAssert(strpos($logic, 'Cache::delete($cacheKey) !== true') !== false, '最终校验必须确认成功消费本地 Token');
+gcAssert(strpos($logic, 'LOCK_EX | LOCK_NB') !== false, '预检与最终校验必须共用进程互斥锁');
 gcAssert(strpos($logic, 'foreach (array_reverse($forwarded) as $candidate)') !== false, '代理链必须从右侧解析，避免信任伪造的左侧地址');
-gcAssert(strpos($logic, 'static.geetest.com/v4/gt4.js') !== false, '必须使用极验 GT4 HTTPS SDK');
-gcAssert(strpos($logic, 'window.initGeetest4(options') !== false, '必须使用 GT4 initGeetest4 API');
+require_once __DIR__ . '/../geetest_captcha/logic/GeetestCaptchaLogic.php';
+$sdk = \captcha\geetest_captcha\logic\GeetestCaptchaLogic::class;
+$sdkPath = __DIR__ . '/../geetest_captcha/' . $sdk::SDK_FILE;
+gcAssert(is_file($sdkPath), '应包含固定的官方初始化脚本');
+gcAssert(hash_file('sha256', $sdkPath) === '449261e14e6b2880fe8711561e7c3cbfa79db3ed393117068ef2e403e03c0b1f', '官方初始化脚本应保持原始字节');
+gcAssert('sha384-' . base64_encode(hash_file('sha384', $sdkPath, true)) === $sdk::SDK_INTEGRITY, '固定脚本必须与浏览器 SRI 匹配');
+gcAssert(strpos($logic, 'initialize(options') !== false, '必须使用 GT4 initGeetest4 API');
 gcAssert(strpos($logic, "if (typeof captcha.showCaptcha === 'function') captcha.showCaptcha();") !== false, '前台 bind 模式必须主动显示 GT4');
 gcAssert(strpos($logic, '#__ROOT_ID__.v10-geetest-front { display: none; }') !== false, '前台加载期间不得显示重复空白弹窗');
 gcAssert(strpos($logic, "root.classList.add('v10-geetest-fallback')") !== false, '初始化失败时必须提供可重试错误层');
@@ -89,7 +95,7 @@ gcAssert(strpos($logic, 'GeetestValidator::buildRiskType') !== false, '指定形
 gcAssert(strpos($logic, 'if (riskType) options.riskType = riskType;') !== false, '智能模式不得发送空 riskType');
 gcAssert(strpos($logic, '人机验证初始化超时，请重试') !== false, '必须有初始化看门狗，禁止永久加载');
 gcAssert(
-    strpos($logic, "foreach (['captcha_id', 'captcha_key', 'verification_mode', 'token_ttl'] as \$name)") !== false,
+    strpos($logic, "foreach (['captcha_id', 'captcha_key', 'verification_mode', 'token_ttl', 'trusted_proxies'] as \$name)") !== false,
     '运行期只允许真实业务配置覆盖安全默认值'
 );
 gcAssert(strpos($logic, 'initGeetest(') === false, '不得残留第三代初始化 API');
@@ -100,7 +106,7 @@ gcAssert(strpos($service, "(\$response['result'] ?? '') !== 'success'") !== fals
 gcAssert(strpos($service, 'CURLOPT_SSL_VERIFYPEER  => true') !== false, '不得禁用 TLS 证书校验');
 gcAssert(strpos($service, 'CURLOPT_SSL_VERIFYHOST  => 2') !== false, '必须校验 TLS 主机名');
 gcAssert(strpos($service, 'CURLOPT_FOLLOWLOCATION  => false') !== false, '极验请求不得跟随重定向');
-gcAssert(strpos($config, "'type'    => 'password'") !== false, 'Captcha Key 配置必须使用密码输入');
+gcAssert(preg_match("/'type'\\s*=>\\s*'password'/", $config) === 1, 'Captcha Key 配置必须使用密码输入');
 gcAssert(strpos($config, "'verification_mode' =>") !== false, 'GT4 配置页必须提供前端应用样式');
 gcAssert(strpos($config, "'token_ttl' =>") !== false, 'GT4 配置页必须提供真实有效期设置');
 foreach (['smart', 'ai', 'slide', 'match', 'winlinze', 'nine', 'word', 'phrase', 'icon'] as $mode) {
