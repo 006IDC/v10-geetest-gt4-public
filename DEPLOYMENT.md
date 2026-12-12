@@ -10,7 +10,7 @@
 
 ## 安装与配置
 
-1. 备份当前插件文件和数据库，核安装包SHA256。解开外层交付合集后，选择内层`geetest_captcha_v1.3.3_zjmf_v10_import.zip`；不要使用GitHub源码ZIP。
+1. 备份当前插件文件和数据库，核安装包SHA256。从GitHub Release直接下载`geetest_captcha_v1.3.3_zjmf_v10_import.zip`并导入；若拿到外层交付合集，再取其中同名安装包。不要使用GitHub自动生成的源码ZIP。
 2. 在原生验证码管理上传普通安装包并安装启用。手动放置文件时顶层`geetest_captcha/`对应`public/plugins/captcha/geetest_captcha/`，之后仍要通过原生入口登记安装。
 3. 配置Captcha ID/Key和有效期。10.7.5原生write_only隐藏已存密钥；空值或省略保留，合法新值替换。首次空值可以保存，但验证保持不可用并显示配置提示。
 4. 在原生安全设置选择GeetestCaptcha，启用目标业务开关，再从该业务实际入口验收。自动保存安全设置须提交完整原生配置快照，否则未提交的开关可能被重置。
