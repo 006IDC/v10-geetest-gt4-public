@@ -1,6 +1,6 @@
 # 使用指南
 
-本源码版本1.3.3。先读[安装部署](../DEPLOYMENT.md)和[准确兼容范围](../V10-COMPATIBILITY.md)。下载状态以[Releases](https://github.com/006IDC/v10-geetest-gt4-public/releases)为准，安装使用普通插件ZIP。
+本源码版本1.3.4。先读[安装部署](../DEPLOYMENT.md)和[准确兼容范围](../V10-COMPATIBILITY.md)。下载状态以[Releases](https://github.com/006IDC/v10-geetest-gt4-public/releases)为准，安装使用普通插件ZIP。
 
 原生后台入口为验证码插件管理与安全设置；客户入口由系统已启用的人机验证场景调用，不另建登录系统。首次配置同一应用ID和Key；密钥不回显，留空保留。默认智能形式，指定形式需厂商侧开通。Token有效期不延长厂商凭据有效期，过期后重新发起验证。
 

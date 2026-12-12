@@ -9,7 +9,7 @@ require_once __DIR__ . '/../geetest_captcha/logic/GeetestCaptchaLogic.php';
 
 const PLUGIN_SLUG = 'geetest_captcha';
 const PLUGIN_NAME = 'GeetestCaptcha';
-const VERSION = '1.3.3';
+const VERSION = '1.3.4';
 const RUNTIME_FILES = [
     'GeetestCaptcha.php',
     'README.md',

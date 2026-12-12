@@ -64,6 +64,12 @@ namespace Gt4Fixture {
         public function TpCaptchaDescribeAdmin() {}
         public function TpCaptchaVerify($param) {}
     }
+    class Alternative extends \app\common\lib\Plugin
+    {
+        public function LocalCaptchaDescribe() {}
+        public function LocalCaptchaDescribeAdmin() {}
+        public function LocalCaptchaVerify($param) {}
+    }
     class WrongBase
     {
         public function TpCaptchaDescribe() {}
@@ -127,6 +133,13 @@ namespace {
         $pluginDir = strtolower(trim(preg_replace('/[A-Z]/', '_\\0', $name), '_'));
         return "{$module}\\{$pluginDir}\\{$name}";
     }
+    function plugin_method_exist($plugin, $module, $action)
+    {
+        $class = get_plugin_class($plugin, $module);
+        $method = $plugin . str_replace(' ', '', ucwords(str_replace('_', ' ', $action)));
+        return class_exists($class) && in_array($method, get_class_methods($class), true);
+    }
+    class_alias(\Gt4Fixture\Alternative::class, 'captcha\\local_captcha\\LocalCaptcha');
     $classCases = [
         'missing' => null, 'wrong-base' => \Gt4Fixture\WrongBase::class,
         'abstract' => \Gt4Fixture\AbstractProvider::class,
@@ -176,7 +189,7 @@ namespace {
             if ($read[1] !== 'captcha') throw new \LogicException($name . ': wrong native module');
         }
         if (!$refuse) {
-            $expected = [['name', 'plugin'], ['where', 'module', 'captcha'], ['where', 'name', 'TpCaptcha'],
+            $expected = [['name', 'plugin'], ['where', 'module', 'captcha'], ['where', 'name', $selected ?? 'TpCaptcha'],
                 ['field', 'id,module,name,status'], ['lock', true]];
             if (\think\facade\Db::$calls !== $expected) {
                 throw new \LogicException($name . ': native replacement registration must be checked and locked');
@@ -199,10 +212,17 @@ namespace {
         'resolved_class' => '\\CAPTCHA\\GEETEST_CAPTCHA\\GEETESTCAPTCHA',
     ]);
     uninstallCase('native TpCaptcha selected', 'TpCaptcha', false);
+    uninstallCase('alternate installed provider', 'LocalCaptcha', false, ['rows' => [
+        ['id' => 8, 'module' => 'captcha', 'name' => 'LocalCaptcha', 'status' => 1],
+    ]]);
+    uninstallCase('alternate disabled', 'LocalCaptcha', true, ['rows' => [
+        ['id' => 8, 'module' => 'captcha', 'name' => 'LocalCaptcha', 'status' => 0],
+    ]]);
+    uninstallCase('alternate missing registration', 'LocalCaptcha', true);
     uninstallCase('unverified selected provider', 'SyntheticCaptcha', true);
     uninstallCase('deleted selected provider', 'DeletedCaptcha', true);
     uninstallCase('native null selector default', null, false);
-    if ($resolverReads !== [['TpCaptcha', 'captcha']]) throw new \LogicException('native null selector default');
+    if (array_unique(array_column($resolverReads, 0)) !== ['TpCaptcha']) throw new \LogicException('native null selector default');
     uninstallCase('TpCaptcha lower case breaks native refresh selector', 'tpcaptcha', true);
     uninstallCase('TpCaptcha initial case variation', 'tpCaptcha', true);
     uninstallCase('configuration read failure', 'TpCaptcha', true, ['selection_error' => true]);
