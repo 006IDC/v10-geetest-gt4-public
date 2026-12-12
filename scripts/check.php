@@ -67,7 +67,7 @@ runCommand(['node', 'tests/sdk-loader-contract.cjs'], $root);
 runCommand([PHP_BINARY, 'scripts/secret_scan.php'], $root);
 runCommand([PHP_BINARY, 'scripts/build.php'], $root);
 
-$package = $root . '/dist/geetest_captcha_v1.3.3_zjmf_v10_import.zip';
+$package = $root . '/dist/geetest_captcha_v1.3.4_zjmf_v10_import.zip';
 if (!class_exists(ZipArchive::class)) {
     checkFail('缺少 PHP zip 扩展');
 }
@@ -160,7 +160,7 @@ $secondHash = hash_file('sha256', $package);
 if (!is_string($firstHash) || !hash_equals($firstHash, (string) $secondHash)) {
     checkFail('普通安装包不可复现');
 }
-$checksumFile = $root . '/dist/geetest_captcha_v1.3.3_SHA256SUMS.txt';
+$checksumFile = $root . '/dist/geetest_captcha_v1.3.4_SHA256SUMS.txt';
 $checksum = is_file($checksumFile) ? trim((string) file_get_contents($checksumFile)) : '';
 if ($checksum !== $secondHash . '  ' . basename($package)) {
     checkFail('版本化 SHA256SUMS 文件与普通安装包不一致');

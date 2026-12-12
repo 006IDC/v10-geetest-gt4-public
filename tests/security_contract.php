@@ -69,7 +69,7 @@ $service = file_get_contents(__DIR__ . '/../geetest_captcha/service/GeetestValid
 $config = file_get_contents(__DIR__ . '/../geetest_captcha/config.php');
 
 gcAssert(strpos($entry, "'name'        => 'GeetestCaptcha'") !== false, '稳定插件标识不可变更');
-gcAssert(strpos($entry, "'version'     => '1.3.3'") !== false, '发布版本必须为 1.3.3');
+gcAssert(strpos($entry, "'version'     => '1.3.4'") !== false, '发布版本必须为 1.3.4');
 gcAssert(strpos($entry, 'public function upgrade()') !== false, '必须提供幂等 upgrade()');
 gcAssert(strpos($entry, "if (\$normalizedConfig === (string) (\$row['config'] ?? ''))") !== false, '配置未变化时不得重复写库');
 gcAssert(strpos($entry, "\$config['verification_mode'] = 'smart'") !== false, '升级必须初始化 GT4 智能模式');

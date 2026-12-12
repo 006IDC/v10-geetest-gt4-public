@@ -16,7 +16,7 @@ class GeetestCaptcha extends Plugin
         'title'       => '极验行为验证第四代',
         'description' => '极验行为验证第四代，支持 V10 统一验证码场景、服务端二次校验、一次性 Token 与限流防爆破',
         'author'      => 'Open Source Community',
-        'version'     => '1.3.3',
+        'version'     => '1.3.4',
     ];
 
     public function install()
@@ -105,32 +105,27 @@ class GeetestCaptcha extends Plugin
             throw new \RuntimeException('当前系统验证码仍选择 GeetestCaptcha；请先在原生安全设置中切换到已启用的 TpCaptcha，重新获取并确认验证码可用后再卸载');
         }
         try {
-            // get_plugin_class only constructs a name. Native TpCaptcha refresh
-            // also requires the selector's exact spelling, so accept only the
-            // canonical built-in replacement, not arbitrary non-empty names.
-            if ($selected !== 'TpCaptcha' || $selectedClass !== 'captcha\\tp_captcha\\TpCaptcha'
-                || !class_exists($selectedClass)) {
+            // Check the provider V10 will actually call, including its exact selector.
+            if (!class_exists($selectedClass) || is_a($selectedClass, self::class, true)
+                || substr($selectedClass, strrpos($selectedClass, '\\') + 1) !== $selected) {
                 throw new \UnexpectedValueException('Native replacement is unavailable');
             }
             $replacement = new \ReflectionClass($selectedClass);
             if (!$replacement->isSubclassOf(Plugin::class) || !$replacement->isInstantiable()) {
                 throw new \UnexpectedValueException('Invalid native replacement class');
             }
-            foreach (['TpCaptchaDescribe', 'TpCaptchaDescribeAdmin', 'TpCaptchaVerify'] as $method) {
-                if (!$replacement->hasMethod($method)) {
-                    throw new \UnexpectedValueException('Missing native replacement method');
-                }
-                $call = $replacement->getMethod($method);
-                if (!$call->isPublic() || $call->isStatic()) {
+            foreach (['describe' => 'Describe', 'describe_admin' => 'DescribeAdmin', 'verify' => 'Verify'] as $action => $suffix) {
+                if (!plugin_method_exist($selected, 'captcha', $action)
+                    || $replacement->getMethod($selected . $suffix)->isStatic()) {
                     throw new \UnexpectedValueException('Invalid native replacement method');
                 }
             }
             // PluginModel already encloses uninstall() in its native transaction.
             // Keep the replacement registration stable through that commit.
-            $rows = Db::name('plugin')->where('module', 'captcha')->where('name', 'TpCaptcha')
+            $rows = Db::name('plugin')->where('module', 'captcha')->where('name', $selected)
                 ->field('id,module,name,status')->lock(true)->limit(2)->select()->toArray();
             if (count($rows) !== 1 || ($rows[0]['module'] ?? null) !== 'captcha'
-                || ($rows[0]['name'] ?? null) !== 'TpCaptcha' || (string) ($rows[0]['status'] ?? '') !== '1'
+                || ($rows[0]['name'] ?? null) !== $selected || (string) ($rows[0]['status'] ?? '') !== '1'
                 || filter_var($rows[0]['id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) === false) {
                 throw new \UnexpectedValueException('Native replacement is not uniquely enabled');
             }

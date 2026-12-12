@@ -9,6 +9,7 @@ namespace think\facade {
     {
         private static $items = [];
         public static $failDelete = false;
+        public static $throwChallengeSet = false;
         public static $failSet = false;
         public static $failChallengeSet = false;
         public static $unsupportedStore = false;
@@ -20,6 +21,9 @@ namespace think\facade {
 
         public static function set($key, $value, $ttl = null)
         {
+            if (self::$throwChallengeSet && strpos($key, 'v10_geetest_challenge_') === 0) {
+                throw new \RuntimeException('synthetic cache failure');
+            }
             if (self::$failSet || (self::$failChallengeSet && strpos($key, 'v10_geetest_challenge_') === 0)) {
                 return false;
             }
@@ -269,6 +273,10 @@ namespace {
     renderAssert(strpos($signingAdmin, '验证形式签名失败') !== false, '后台保留签名诊断');
     renderAssert(extractToken($signingFront) === '', '签名失败不得输出可继续的挑战');
 
+    Cache::$throwChallengeSet = true;
+    $cacheFailure = $logic->describe(false);
+    renderAssert(extractToken($cacheFailure) === '' && strpos($cacheFailure, '稍后') !== false, '缓存异常应返回可重试提示且不签发挑战');
+    Cache::$throwChallengeSet = false;
     $audienceFront = $logic->describe(false);
     $audienceAdmin = $logic->describe(true);
     foreach (['极验参数无效', '不支持绑定式验证', '系统验证回调不存在'] as $diagnostic) {

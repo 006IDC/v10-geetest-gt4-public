@@ -77,8 +77,8 @@ GEETEST_CAPTCHA_KEY=examplekeyexamplekeyexamplekeyex
 
 ## 停用与卸载
 
-1.3.3 仅允许以原生 TpCaptcha 作为卸载前的替代：`captcha_plugin` 须精确为 `TpCaptcha`（空值沿原生默认解析），类须存在、可实例化、继承原生 Plugin，并提供 Describe/DescribeAdmin/Verify 公共实例方法；原生 `plugin` 表须有且仅有一份精确 `captcha / TpCaptcha`、有效 id、状态 1 的登记。未知插件名、缺类、缺失/重复/停用登记均拒绝，登记检查使用原生卸载事务的读锁。TpCaptcha 选择的大小写不能替代规范拼写，因为原生刷新入口按精确选择校验。
+卸载前请从原生安全设置切换至已安装启用的其他验证码，例如 TpCaptcha，重新获取并验证成功后再卸载。1.3.4 检查当前选中的插件是否有唯一有效登记、可实例化并提供前台展示、后台展示和校验三个原生方法。选择缺失时使用 V10 默认的 TpCaptcha。
 
-先在原生安全设置中切换到已安装启用的 TpCaptcha，重新获取验证码并确认可用，再停用或卸载极验。原生插件状态接口不会调用停用回调，也不会自动切换 `captcha_plugin`；本插件不修改 Core 或把旧极验令牌伪装为原生图形验证码。随包测试覆盖该守卫，实际原生验收范围以发行说明为准。
+原生停用操作不会自动切换验证码提供者。仍选中极验或无法核实替代提供者时，本插件拒绝卸载。
 
 自动化切换沿用原生 `securityList` 的完整安全配置快照，仅把 `captcha_plugin` 改为 `TpCaptcha` 后传入 `securityUpdate`，再回读确认。该保存接口会重置缺少的安全开关，不可只提交验证码插件字段。

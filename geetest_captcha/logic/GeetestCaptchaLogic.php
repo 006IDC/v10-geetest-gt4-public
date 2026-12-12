@@ -65,7 +65,12 @@ class GeetestCaptchaLogic
             'issued_at'        => time(),
             'validated_digest' => '',
         ];
-        if (!Cache::set($this->challengeKey($token), $state, $ttl)) {
+        try {
+            $issued = Cache::set($this->challengeKey($token), $state, $ttl);
+        } catch (\Throwable $e) {
+            $issued = false;
+        }
+        if (!$issued) {
             return $this->renderUnavailable($isAdmin, '验证服务暂时不可用，请稍后再试');
         }
 
