@@ -132,12 +132,14 @@ try {
     if ($zip->open($output, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
         buildFail('无法创建安装包');
     }
-    $directories = [PLUGIN_SLUG . '/', PLUGIN_SLUG . '/assets/', PLUGIN_SLUG . '/logic/', PLUGIN_SLUG . '/service/'];
-    foreach ($directories as $directory) {
-        $directoryName = rtrim($directory, '/');
-        $zip->addEmptyDir($directoryName);
-        if (method_exists($zip, 'setMtimeName')) {
-            $zip->setMtimeName($directoryName . '/', 946684800);
+    // Older ext-zip timestamps addEmptyDir() with the current clock.
+    // File paths already carry the directory structure on those versions.
+    if (method_exists($zip, 'setMtimeName')) {
+        foreach (['', '/assets', '/logic', '/service'] as $suffix) {
+            $directory = PLUGIN_SLUG . $suffix;
+            if (!$zip->addEmptyDir($directory) || !$zip->setMtimeName($directory . '/', 946684800)) {
+                buildFail('无法固定安装包目录时间');
+            }
         }
     }
     foreach (RUNTIME_FILES as $relative) {

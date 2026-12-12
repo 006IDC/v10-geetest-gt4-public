@@ -99,6 +99,9 @@ for ($index = 0; $index < $zip->numFiles; $index++) {
         $zip->close();
         checkFail('安装包存在不安全路径');
     }
+    if ($zip->statIndex($index)['mtime'] !== 946684800) {
+        checkFail('安装包条目时间不固定：' . $name);
+    }
     $entries[] = $name;
     if (substr($name, -1) === '/') {
         continue;
@@ -148,6 +151,11 @@ $expected = [
     'geetest_captcha/service/',
     'geetest_captcha/service/GeetestValidator.php',
 ];
+if (!method_exists($zip, 'setMtimeName')) {
+    $expected = array_filter($expected, static function (string $path): bool {
+        return substr($path, -1) !== '/';
+    });
+}
 sort($entries, SORT_STRING);
 sort($expected, SORT_STRING);
 if ($entries !== $expected) {
