@@ -2,7 +2,7 @@
 
 | 项目 | 本次范围 |
 |---|---|
-| 插件 | 1.3.3；稳定身份captcha / GeetestCaptcha / geetest_captcha |
+| 插件 | 1.3.4；稳定身份captcha / GeetestCaptcha / geetest_captcha |
 | 原生系统 | 指定10.7.5原包；10.4.6未验 |
 | 运行环境 | PHP7.4.34、MySQL5.7.44，curl/json/hash |
 | 缓存 | 原生think\cache\driver\File，单Web宿主和相同本机runtime |
